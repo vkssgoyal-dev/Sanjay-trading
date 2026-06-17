@@ -169,3 +169,69 @@ def get_candle():
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=False)
+
+@app.route('/nse-price', methods=['POST'])
+def get_nse_price():
+    data = request.json
+    symbols = data.get('symbols', [])
+    results = {}
+    
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+        'Accept': '*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Referer': 'https://www.nseindia.com/',
+    }
+    
+    session = requests.Session()
+    
+    try:
+        # Get NSE cookies first
+        session.get('https://www.nseindia.com', headers=headers, timeout=5)
+        
+        for symbol in symbols[:10]:  # Max 10 at a time
+            try:
+                url = f'https://www.nseindia.com/api/quote-equity?symbol={symbol}'
+                resp = session.get(url, headers=headers, timeout=5)
+                d = resp.json()
+                
+                price_data = d.get('priceInfo', {})
+                ltp = price_data.get('lastPrice', 0)
+                prev = price_data.get('previousClose', 0)
+                chg = ltp - prev if prev else 0
+                pct = (chg / prev * 100) if prev else 0
+                
+                results[symbol] = {
+                    'symbol': symbol,
+                    'ltp': ltp,
+                    'change': round(chg, 2),
+                    'pct': round(pct, 2),
+                    'high': price_data.get('intraDayHighLow', {}).get('max', 0),
+                    'low': price_data.get('intraDayHighLow', {}).get('min', 0),
+                    'volume': d.get('marketDeptOrderBook', {}).get('tradeInfo', {}).get('totalTradedVolume', 0),
+                    'open': price_data.get('open', 0),
+                }
+            except Exception as e:
+                results[symbol] = {'symbol': symbol, 'ltp': 0, 'error': str(e)}
+    except Exception as e:
+        return jsonify({'status': False, 'message': str(e)}), 500
+    
+    return jsonify({'status': True, 'data': results})
+
+
+@app.route('/nse-gainers', methods=['GET'])
+def get_nse_gainers():
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+        'Accept': '*/*',
+        'Referer': 'https://www.nseindia.com/',
+    }
+    session = requests.Session()
+    try:
+        session.get('https://www.nseindia.com', headers=headers, timeout=5)
+        resp = session.get('https://www.nseindia.com/api/live-analysis-variations?index=gainers', 
+                          headers=headers, timeout=5)
+        data = resp.json()
+        return jsonify({'status': True, 'data': data})
+    except Exception as e:
+        return jsonify({'status': False, 'message': str(e)}), 500
